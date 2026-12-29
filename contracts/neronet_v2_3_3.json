@@ -1,0 +1,25 @@
+{
+  "source": "NeroNet 2.3.3 Linux API terminal and docs/KNOWN_LIMITS.md; only actions used by the QQ Enhance catalog or its internal send/role/history paths",
+  "version": "2.3.3",
+  "actions": [
+    "get_version_info", "get_supported_actions", "get_login_info", "get_status",
+    "set_qq_profile", "set_qq_avatar", "set_online_status", "get_stranger_info",
+    "get_friend_list", "get_friend_msg_history", "send_like", "friend_poke",
+    "set_friend_add_request", "delete_friend", "set_friend_remark",
+    "get_group_list", "get_group_info", "get_group_info_ex", "get_group_honor_info",
+    "get_group_at_all_remain", "get_group_shut_list", "get_group_member_list",
+    "get_group_member_info", "get_group_msg_history", "get_group_system_msg",
+    "set_group_add_request", "group_poke", "set_group_card", "set_group_special_title",
+    "set_group_ban", "set_group_kick", "set_group_admin", "set_group_whole_ban",
+    "set_group_name", "set_group_portrait", "set_group_sign", "set_group_leave",
+    "send_group_msg", "send_private_msg", "send_group_forward_msg", "send_private_forward_msg",
+    "get_msg", "get_forward_msg", "delete_msg", "set_msg_emoji_like",
+    "get_image", "get_record", "ocr_image", "fetch_ptt_text",
+    "get_group_file_system_info", "get_group_root_files", "get_group_files_by_folder",
+    "get_group_file_url", "upload_group_file", "create_group_file_folder",
+    "delete_group_file", "delete_group_folder", "move_group_file", "rename_group_file",
+    "trans_group_file", "get_private_file_url", "upload_private_file",
+    "get_essence_msg_list", "set_essence_msg", "delete_essence_msg",
+    "_get_group_notice", "_send_group_notice", "_del_group_notice"
+  ]
+}

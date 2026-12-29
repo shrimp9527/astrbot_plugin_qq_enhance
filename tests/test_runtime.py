@@ -3457,3 +3457,94 @@ async def test_snowluma_audio_at_decoded_size_limit_and_negative_forward_referen
         "send_private_forward_msg",
         {"user_id": 10001, "messages": [{"type": "node", "data": {"id": "-123"}}]},
     )
+
+@pytest.mark.asyncio
+async def test_neronet_runtime_uses_connection_actions(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = ["get_status", "get_version_info", "get_msg"]
+    provider = await runtime.verify_platform(FakeEvent())
+    assert provider.id == "neronet"
+    assert not provider.capability(OPERATION_MAP["qq_group_member_manage.kick"]).supported
+    assert ("get_supported_actions", {}) in client.calls
+    assert ("get_version_info", {}) in client.calls
+
+
+@pytest.mark.asyncio
+async def test_neronet_reaction_rejects_private_without_sending(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = ["get_status", "get_version_info", "get_msg", "set_msg_emoji_like"]
+    result = json.loads(await runtime.execute(FakeEvent(), "qq_message_manage", "reaction_add", {"message_id": 123, "emoji_id": "76"}))
+    assert not result["ok"]
+    assert not any(action == "set_msg_emoji_like" for action, _ in client.calls)
+
+
+@pytest.mark.asyncio
+async def test_neronet_rejects_cross_group_message_id(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = ["get_version_info", "get_msg", "set_msg_emoji_like"]
+    client.responses["get_msg"] = {"message_id": 123, "message_type": "group", "group_id": 30002, "sender": {"user_id": 20001}}
+    event = FakeEvent(group_id="30001", sender_id="20001", admin=False)
+    result = json.loads(await runtime.execute(event, "qq_message_manage", "reaction_add", {"message_id": 123, "emoji_id": "76"}))
+    assert not result["ok"]
+    assert not any(action == "set_msg_emoji_like" for action, _ in client.calls)
+
+
+@pytest.mark.asyncio
+async def test_neronet_reports_degraded_send_without_retry(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = ["get_version_info", "send_group_msg", "send_private_msg"]
+    client.responses["send_group_msg"] = {"message_id": 125, "degraded": [{"type": "reply"}]}
+    result = json.loads(await runtime.execute(FakeEvent(group_id="30001"), "qq_send_message", "send", {"target": {"type": "current"}, "components": [{"type": "text", "text": "test"}]}))
+    assert result["ok"]
+    assert any("降级" in warning for warning in result["warnings"])
+    assert sum(action == "send_group_msg" for action, _ in client.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wording,code", [
+    ("NERONET_ACTION_DISABLED", "permission_denied"),
+    ("NERONET_ACTION_NOT_SUPPORTED", "capability_unavailable"),
+])
+async def test_neronet_1404_distinguishes_disabled_from_missing(tmp_path, wording, code):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.responses["get_status"] = {"status": "failed", "retcode": 1404, "wording": wording}
+    with pytest.raises(QQToolError) as error:
+        await runtime.call_action(FakeEvent(), "get_status", {})
+    assert error.value.code == code
+
+
+@pytest.mark.asyncio
+async def test_neronet_discovery_failure_does_not_expand_access(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = {"retcode": 1404, "wording": "NERONET_ACTION_DISABLED"}
+    provider = await runtime.verify_platform(FakeEvent())
+    assert provider.capability(OPERATION_MAP["qq_status.runtime"]).supported
+    assert not provider.capability(OPERATION_MAP["qq_send_message.send"]).supported
+
+@pytest.mark.asyncio
+async def test_neronet_allows_same_group_reaction(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = ["get_version_info", "get_msg", "set_msg_emoji_like"]
+    client.responses["get_msg"] = {"message_id": 123, "message_type": "group", "group_id": 30001, "sender": {"user_id": 20001}}
+    event = FakeEvent(group_id="30001", sender_id="20001", admin=False)
+    result = json.loads(await runtime.execute(event, "qq_message_manage", "reaction_add", {"message_id": 123, "emoji_id": "76"}))
+    assert result["ok"]
+    assert ("set_msg_emoji_like", {"message_id": 123, "emoji_id": "76", "set": True}) in client.calls
+
+
+@pytest.mark.asyncio
+async def test_neronet_existing_forward_cannot_copy_across_groups(tmp_path):
+    runtime, client, _ = await make_runtime(tmp_path)
+    client.version_info = {"app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11"}
+    client.responses["get_supported_actions"] = ["get_version_info", "get_msg", "send_group_forward_msg", "send_private_forward_msg"]
+    client.responses["get_msg"] = {"message_id": 123, "message_type": "group", "group_id": 30002}
+    event = FakeEvent(group_id="30001", sender_id="20001", admin=False)
+    result = json.loads(await runtime.execute(event, "qq_send_forward", "send", {"target": {"type": "current"}, "nodes": [{"message_id": 123}]}))
+    assert not result["ok"]
+    assert not any(action == "send_group_forward_msg" for action, _ in client.calls)

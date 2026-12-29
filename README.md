@@ -1,3 +1,5 @@
+> **NeroNet 适配 Fork**（基于 upstream 1.16.1；AGPL-3.0 保持不变）。原作者 [rytte](https://github.com/rytte/astrbot_plugin_qq_enhance)。本分支新增 NeroNet 2.3.3 OneBot v11 适配及当前会话权限检查，不改变 NeroNet 本身的动作权限。详见 [兼容说明与部署配置](docs/Capabilities_NeroNet.md)。
+
 # ✨ QQ 能力增强
 
 让 AstrBot 通过自然语言操作 QQ，也能读懂 QQ 特有的消息与互动。

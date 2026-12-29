@@ -47,6 +47,7 @@ class PageClient:
             "get_version_info": self.version_info,
             "get_status": {"online": True, "good": True},
             "get_login_info": {"user_id": 20002, "nickname": "Test Bot"},
+            "get_supported_actions": ["get_version_info", "get_status", "get_login_info", "get_group_info"],
         }
         if action not in responses:
             raise AssertionError(f"Unexpected diagnostic action: {action}")
@@ -404,7 +405,7 @@ async def test_diagnostics_page_api_returns_sanitized_read_only_state(
     assert payload["summary"]["operations_total"] == len(OPERATIONS)
     assert {
         row["provider_id"]: row["supported_versions"] for row in payload["contracts"]
-    } == {"napcat": ">=4.18.19", "snowluma": ">=1.14.22"}
+    } == {"napcat": ">=4.18.19", "snowluma": ">=1.14.22", "neronet": "2.3.3"}
     assert payload["platforms"][0] == {
         "platform_id": "platform-a",
         "selected": True,
@@ -646,3 +647,26 @@ async def test_diagnostics_explains_snowluma_limits_alongside_napcat():
     ocr = capabilities["qq_media.ocr"]["platforms"]
     assert not ocr[0]["limitations"]
     assert any("file_id" in item for item in ocr[1]["limitations"])
+
+
+@pytest.mark.asyncio
+async def test_neronet_diagnostics_reports_current_connection_capabilities():
+    platform = PagePlatform("platform-a")
+    platform.client.version_info = {
+        "app_name": "NeroNet", "app_version": "2.3.3", "protocol_version": "v11",
+    }
+    plugin = object.__new__(QQEnhancePlugin)
+    plugin.config = validate_config(None)
+    plugin.context = SimpleNamespace(
+        platform_manager=SimpleNamespace(get_insts=lambda: [platform])
+    )
+    plugin.storage = SimpleNamespace(
+        list_audit=AsyncMock(return_value=[]),
+        list_live_pending=AsyncMock(return_value=[]),
+    )
+    payload = json.loads((await plugin.page_diagnostics()).body)
+    assert payload["platforms"][0]["provider_id"] == "neronet"
+    assert payload["platforms"][0]["compatible"] is True
+    capabilities = {row["operation_id"]: row for row in payload["capabilities"]}
+    assert capabilities["qq_group_info.detail"]["supported"] is True
+    assert capabilities["qq_group_member_manage.kick"]["supported"] is False

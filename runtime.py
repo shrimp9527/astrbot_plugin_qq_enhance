@@ -45,6 +45,7 @@ from .notice_context import (
     PLATFORM_EVENT_TYPES,
 )
 from .providers import resolve_provider
+from .providers.neronet import NeroNetProvider
 from .providers.base import OneBotProvider, ProviderBinding, VersionInfo
 from .random_components import parse_random_component
 from .request_notification import (
@@ -940,6 +941,8 @@ class QQRuntime:
             data = local_result
             if action is not None:
                 data = await self.call_action(event, action, action_params)
+                if isinstance(provider, NeroNetProvider) and isinstance(data, dict) and data.get("degraded"):
+                    warnings.append("NeroNet 已接受发送，但部分引用或 @ 被降级；请勿重复发送")
                 expected_random = (
                     Counter(
                         component["type"]
@@ -1283,6 +1286,8 @@ class QQRuntime:
                 raise QQToolError("response_invalid", "待确认参数格式无效")
             provider.validate_parameters(spec, authorization_params)
             _, target_id, _ = await self.authorize(event, spec, authorization_params)
+            if isinstance(provider, NeroNetProvider):
+                await self.validate_neronet_message_scope(event, spec, authorization_params)
             await self.audit(
                 event,
                 spec,
@@ -1401,6 +1406,15 @@ class QQRuntime:
             event, "get_version_info", {}, skip_contract=True
         )
         binding = resolve_provider(VersionInfo.from_response(result))
+        if isinstance(binding.provider, NeroNetProvider):
+            try:
+                actions = await self.call_action(event, "get_supported_actions", {}, skip_contract=True)
+                provider = binding.provider.restrict_actions(actions)
+            except QQToolError:
+                # Older strict node profiles may deny the discovery action. Do
+                # not infer that the restricted client can execute other actions.
+                provider = binding.provider.restrict_actions(["get_version_info", "get_status", "get_login_info"])
+            binding = ProviderBinding(binding.info, provider)
         self._verified_platforms[platform_id] = binding
         return binding.provider
 
@@ -1865,6 +1879,8 @@ class QQRuntime:
         provider = await self.verify_platform(event)
         provider.capability(spec).require()
         provider.validate_parameters(spec, params)
+        if isinstance(provider, NeroNetProvider):
+            await self.validate_neronet_message_scope(event, spec, params)
         action = spec.action
         action_params = deepcopy(params)
         if operation_id in REQUEST_DECISION_OPERATIONS:
@@ -1989,6 +2005,54 @@ class QQRuntime:
         if local_result is not None:
             local_result = self.paginate(local_result, cursor, page_size)
         return action, action_params, local_result
+
+    async def validate_neronet_message_scope(
+        self, event: Any, spec: OperationSpec, params: dict[str, Any]
+    ) -> None:
+        """Keep message-ID tools within their originating conversation."""
+        op = spec.operation_id
+        current_group = str(event.get_group_id() or "")
+        reaction = op in {"qq_message_manage.reaction_add", "qq_message_manage.reaction_remove"}
+        if reaction and not current_group:
+            raise QQToolError("capability_unavailable", "NeroNet 表情回应仅支持群聊")
+        if op == "qq_send_forward.send":
+            for node in params.get("nodes", []):
+                if isinstance(node, dict) and set(node) == {"message_id"}:
+                    await self.validate_neronet_message_scope(event, OPERATION_MAP["qq_message_get.get"], node)
+            return
+        if op == "qq_send_message.send":
+            for component in params.get("components", []):
+                if isinstance(component, dict) and component.get("type") == "reply" and "id" in component:
+                    await self.validate_neronet_message_scope(event, OPERATION_MAP["qq_message_get.get"], {"message_id": component["id"]})
+            return
+        if op not in {"qq_message_get.get", "qq_forward_get.get", "qq_message_manage.recall",
+                      "qq_message_manage.reaction_add", "qq_message_manage.reaction_remove"}:
+            return
+        if op == "qq_forward_get.get" and "res_id" in params:
+            # An opaque resource ID alone provides no proof of conversation scope.
+            if not event.is_admin():
+                raise QQToolError("permission_denied", "普通用户请使用当前会话的转发 message_id")
+            return
+        if "message_id" not in params:
+            return
+        source = await self.call_action(event, "get_msg", {"message_id": params["message_id"]})
+        if not isinstance(source, dict) or str(source.get("message_id")) != str(params["message_id"]):
+            raise QQToolError("permission_denied", "无法验证消息来源")
+        if current_group:
+            same_session = source.get("message_type") == "group" and str(source.get("group_id")) == current_group
+        else:
+            sender = source.get("sender") or {}
+            self_id = str(event.get_self_id() or "")
+            caller = tool_session_user_id(event)
+            author = str(sender.get("user_id") or source.get("user_id") or "")
+            peer = str(source.get("target_id") or source.get("peer_id") or "")
+            same_session = source.get("message_type") == "private" and (
+                author == caller or (author == self_id and peer == caller)
+            )
+        if not same_session:
+            raise QQToolError("permission_denied", "消息不属于当前已验证会话")
+        if op == "qq_message_manage.recall" and not event.is_admin():
+            raise QQToolError("permission_denied", "撤回消息仅允许 AstrBot 管理员")
 
     async def prepare_message(
         self, event: Any, params: dict[str, Any]
@@ -2596,6 +2660,7 @@ class QQRuntime:
         contract_actions = {item.action for item in OPERATIONS if item.action}
         internal_actions = {
             "get_version_info",
+            "get_supported_actions",
             "get_login_info",
             "get_group_member_info",
             "get_group_list",
@@ -2630,7 +2695,11 @@ class QQRuntime:
             raise QQToolError("timeout", f"QQ action {action} 调用超时") from exc
         except Exception as exc:
             name = type(exc).__name__
-            if name == "ApiNotAvailable":
+            if "NERONET_ACTION_DISABLED" in str(exc):
+                code = "permission_denied"
+            elif "NERONET_ACTION_NOT_SUPPORTED" in str(exc):
+                code = "capability_unavailable"
+            elif name == "ApiNotAvailable":
                 code = "capability_unavailable"
             elif name in {"NetworkError", "ClientConnectionError"}:
                 code = "network_error"
@@ -2642,6 +2711,10 @@ class QQRuntime:
             ) from exc
         if isinstance(result, dict) and "retcode" in result:
             if result.get("retcode") not in (0, None):
+                wording = str(result.get("wording") or result.get("message") or "")
+                if result.get("retcode") == 1404 and wording in {"NERONET_ACTION_DISABLED", "NERONET_ACTION_NOT_SUPPORTED"}:
+                    code = "permission_denied" if wording.endswith("_DISABLED") else "capability_unavailable"
+                    raise QQToolError(code, f"QQ action {action}: {wording}")
                 raise QQToolError(
                     "protocol_rejected",
                     f"QQ action {action} 被拒绝：retcode={result.get('retcode')}",
@@ -3307,9 +3380,9 @@ class QQRuntime:
         if value.get("type") == "forward" and isinstance(value.get("data"), dict):
             forward_id = value["data"].get("id") or value["data"].get("resid")
             if forward_id:
-                nested = await self.call_action(
-                    event, "get_forward_msg", {"message_id": str(forward_id)}
-                )
+                provider = await self.verify_platform(event)
+                param = {"id": str(forward_id)} if isinstance(provider, NeroNetProvider) else {"message_id": str(forward_id)}
+                nested = await self.call_action(event, "get_forward_msg", param)
                 return {
                     "type": "forward",
                     "id": str(forward_id),

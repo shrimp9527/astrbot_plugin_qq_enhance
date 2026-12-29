@@ -61,6 +61,7 @@ from .request_notification import (
     notification_tools_restricted,
 )
 from .providers import provider_contracts, resolve_provider
+from .providers.neronet import NeroNetProvider
 from .providers.base import VersionInfo
 from .runtime import DEFAULT_QQ_TOOL_DIALOGUE_PROMPT, QQRuntime, validate_config
 from .storage import Storage
@@ -769,7 +770,17 @@ class QQEnhancePlugin(Star):
                 else:
                     row["compatible"] = True
                     row["provider_id"] = binding.provider.id
-                    platform_providers[platform_id] = binding.provider
+                    provider = binding.provider
+                    if isinstance(provider, NeroNetProvider):
+                        try:
+                            actions = await asyncio.wait_for(call_action("get_supported_actions"), timeout=timeout_seconds)
+                            if isinstance(actions, dict) and actions.get("retcode") == 0:
+                                actions = actions.get("data")
+                            provider = provider.restrict_actions(actions)
+                        except Exception:
+                            row["errors"].append("NeroNet 动作列表不可用；仅显示基础状态和本地能力")
+                            provider = provider.restrict_actions(["get_version_info", "get_status", "get_login_info"])
+                    platform_providers[platform_id] = provider
             status_info = normalized_results.get("get_status")
             if isinstance(status_info, dict):
                 if type(status_info.get("online")) is bool:

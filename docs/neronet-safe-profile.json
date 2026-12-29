@@ -1,0 +1,29 @@
+{
+  "toolsets": {
+    "enabled_packs": ["status", "friend", "group", "message", "request"],
+    "disabled_operations": [
+      "qq_user_info.detail", "qq_friend_history.list", "qq_friend_list.unidirectional",
+      "qq_friend_interact.like", "qq_friend_manage.delete", "qq_group_history.list",
+      "qq_group_members.list", "qq_group_members.detail", "qq_group_info.mute_list",
+      "qq_group_member_manage.card", "qq_group_member_manage.title", "qq_group_member_manage.ban",
+      "qq_group_member_manage.kick", "qq_group_member_manage.admin", "qq_group_manage",
+      "qq_essence.add", "qq_essence.remove", "qq_notice.send", "qq_notice.delete",
+      "qq_group_request", "qq_message_manage.recall", "qq_send_forward.send",
+      "qq_forward_get.get", "qq_message_get.get", "qq_recent_contacts.list"
+    ]
+  },
+  "permissions": {
+    "allow_group_admin": false, "allow_group_owner": false,
+    "allow_cross_group": false, "allow_cross_private": false,
+    "allow_cross_private_to_admin": false
+  },
+  "cross_session_handoff": {"enabled": false},
+  "debounce": {"enabled": false, "shared_group": false, "inherit_group_wake": false},
+  "interaction_response": {"respond_to_red_packet": false},
+  "notice_events": {"notify/poke": {"mode": "context", "other_target_mode": "off"}},
+  "request_notifications": {"enabled": false},
+  "temporary_sessions": {"notify_admins": false},
+  "web_reader": {"enabled": false},
+  "voice_recognition": {"enhance_voice_messages": false},
+  "network": {"allow_private_network": false}
+}
